@@ -3,3 +3,4 @@
 #include "esp_err.h"
 
 esp_err_t wifi_setup_start(void);
+void wifi_setup_retry(void);

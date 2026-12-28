@@ -46,9 +46,18 @@ in the ESP-IDF serial monitor.
    to NVS and closes the setup network. Join the same hotspot on your phone
    and scan the **Connected** code or open `http://panpilot.local/`.
 
-If the connection fails, correct the details on the setup page and retry.
-If the phone disconnected, scan the first code again. PanPilot reconnects
-automatically on boot and reopens setup if the saved network is unavailable.
+The same Wi-Fi settings page is available from PanPilot's hotspot at
+`http://192.168.4.1/` and from the local network at `http://panpilot.local/`
+or the IP address on the TAB5. Anyone who can reach the page can change
+the network. Switching networks can disconnect the browser. Check the
+TAB5 for the new address and join the same Wi-Fi to reopen the page.
+
+With no saved network, PanPilot starts its hotspot immediately. On boot
+or after losing a connection, it tries the saved network for 30 seconds,
+including the wait for an IP address. If that fails, the hotspot opens.
+Tap **Retry saved Wi-Fi** on either TAB5 setup screen to try again without
+restarting. A failed network change leaves the previous credentials in
+NVS, so the button still retries the last working network.
 
 ## Build and flash
 
@@ -74,3 +83,9 @@ idf.py --preset tab5 flash monitor
 
 Changing the selected board also changes the required ESP-IDF chip target;
 incompatible combinations fail during CMake configuration.
+
+## Wish list
+
+- [ ] TAB5 keyboard support.
+- [ ] Generic LED status indicator for a single colour or RGB LED.
+- [ ] TAB5 support for keyboard RGB LED.

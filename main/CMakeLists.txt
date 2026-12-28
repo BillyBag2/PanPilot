@@ -32,7 +32,6 @@ idf_component_register(
         esp_netif
         esp_timer
         esp_wifi
-        lwip
         mdns
         nvs_flash
         qrcode

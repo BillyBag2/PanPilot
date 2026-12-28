@@ -1,4 +1,5 @@
 #include "board.h"
+#include "wifi_setup.h"
 
 #include <cstring>
 
@@ -18,7 +19,7 @@
 
 namespace {
 constexpr uint32_t kMint = 0x6CE4BB;
-lv_obj_t *step_label, *title_label, *instructions_label, *detail_label, *code;
+lv_obj_t *step_label, *title_label, *instructions_label, *detail_label, *code, *retry_button;
 
 lv_obj_t* label(lv_obj_t* screen, int y, const lv_font_t* font, uint32_t color)
 {
@@ -45,7 +46,20 @@ esp_err_t start_display()
     step_label = label(screen, 200, &lv_font_montserrat_24, kMint);
     title_label = label(screen, 251, &lv_font_montserrat_40, 0xffffff);
     instructions_label = label(screen, 340, &lv_font_montserrat_24, 0xc7d4e4);
-    detail_label = label(screen, 525, &lv_font_montserrat_24, 0xffffff);
+    detail_label = label(screen, 490, &lv_font_montserrat_24, 0xffffff);
+    retry_button = lv_button_create(screen);
+    lv_obj_set_pos(retry_button, 76, 600);
+    lv_obj_set_size(retry_button, 330, 74);
+    lv_obj_set_style_radius(retry_button, 16, 0);
+    lv_obj_set_style_bg_color(retry_button, lv_color_hex(kMint), 0);
+    auto* caption = lv_label_create(retry_button);
+    lv_obj_set_style_text_font(caption, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(caption, lv_color_hex(0x08251f), 0);
+    lv_label_set_text(caption, "Retry saved Wi-Fi");
+    lv_obj_center(caption);
+    lv_obj_add_event_cb(retry_button, [](lv_event_t*) { wifi_setup_retry(); },
+                        LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
     code = lv_qrcode_create(screen);
     lv_qrcode_set_size(code, 384);
     lv_qrcode_set_dark_color(code, lv_color_black());
@@ -63,13 +77,15 @@ esp_err_t start_display()
 } // namespace
 
 void board_show_wifi(const char* step, const char* title, const char* instructions,
-                     const char* detail, const char* qr)
+                     const char* detail, const char* qr, bool can_retry)
 {
     if (!code || !bsp_display_lock(0)) return;
     lv_label_set_text(step_label, step);
     lv_label_set_text(title_label, title);
     lv_label_set_text(instructions_label, instructions);
     lv_label_set_text(detail_label, detail);
+    if (can_retry) lv_obj_remove_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
     if (qr && lv_qrcode_update(code, qr, std::strlen(qr)) == LV_RESULT_OK) {
         lv_obj_remove_flag(code, LV_OBJ_FLAG_HIDDEN);
     } else {

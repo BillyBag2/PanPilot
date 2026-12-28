@@ -18,7 +18,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "lwip/sockets.h"
 #include "mdns.h"
 #include "nvs.h"
 #ifndef BOARD_TAB5
@@ -39,8 +38,8 @@ struct Credentials {
     char password[kPasswordMaxLength + 1];
 };
 
-enum class Portal { Closed, Ready, Joining, Failed, StorageError };
-enum class Event { Started, PhoneJoined, PhoneLeft, Submit, Disconnected, GotIp };
+enum class WifiState { Connected, Ready, Joining, Failed, StorageError };
+enum class Event { Retry, PhoneJoined, PhoneLeft, Submit, Disconnected, GotIp };
 struct Message {
     Event event;
     Credentials credentials{};
@@ -50,8 +49,9 @@ struct Message {
 // The Wi-Fi task owns credentials, retries and the display. The HTTP task
 // reserves a single submission until the Wi-Fi task finishes the attempt.
 QueueHandle_t s_queue;
-Credentials s_network{};
-std::atomic<Portal> s_portal{Portal::Closed};
+Credentials s_saved{};
+std::atomic<WifiState> s_state{WifiState::Joining};
+bool s_ap_active = false;
 char s_setup_ssid[32]{};
 char s_setup_password[16]{};
 bool s_phone_joined = false;
@@ -135,19 +135,19 @@ esp_err_t load_credentials()
     if (result == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (result != ESP_OK) return result;
 
-    size_t ssid_length = sizeof(s_network.ssid);
-    result = nvs_get_str(handle, "ssid", s_network.ssid, &ssid_length);
+    size_t ssid_length = sizeof(s_saved.ssid);
+    result = nvs_get_str(handle, "ssid", s_saved.ssid, &ssid_length);
     if (result == ESP_ERR_NVS_NOT_FOUND) {
         result = ESP_OK;
     } else if (result == ESP_OK) {
-        size_t password_length = sizeof(s_network.password);
-        const esp_err_t password_result = nvs_get_str(handle, "password", s_network.password, &password_length);
+        size_t password_length = sizeof(s_saved.password);
+        const esp_err_t password_result = nvs_get_str(handle, "password", s_saved.password, &password_length);
         if (password_result != ESP_OK && password_result != ESP_ERR_NVS_NOT_FOUND) {
             result = password_result;
         }
     }
     nvs_close(handle);
-    if (result == ESP_OK && s_network.ssid[0] != '\0') {
+    if (result == ESP_OK && s_saved.ssid[0] != '\0') {
         ESP_LOGI(kTag, "Found saved Wi-Fi network");
     }
     return result;
@@ -165,22 +165,24 @@ esp_err_t save_credentials(const char* ssid, const char* password)
     return result;
 }
 
-void configure_station(wifi_config_t& config)
+esp_err_t configure_station(const Credentials& network)
 {
-    const size_t ssid_length = std::min(std::strlen(s_network.ssid), sizeof(config.sta.ssid));
+    wifi_config_t config{};
+    const size_t ssid_length = std::min(std::strlen(network.ssid), sizeof(config.sta.ssid));
     const size_t password_length = std::min(
-        std::strlen(s_network.password), sizeof(config.sta.password));
-    std::memcpy(config.sta.ssid, s_network.ssid, ssid_length);
-    std::memcpy(config.sta.password, s_network.password, password_length);
+        std::strlen(network.password), sizeof(config.sta.password));
+    std::memcpy(config.sta.ssid, network.ssid, ssid_length);
+    std::memcpy(config.sta.password, network.password, password_length);
     config.sta.threshold.authmode = WIFI_AUTH_OPEN;
+    return esp_wifi_set_config(WIFI_IF_STA, &config);
 }
 
 void show_wifi(const char* step, const char* title, const char* instructions,
-               const char* detail, const char* qr = nullptr)
+               const char* detail, const char* qr = nullptr, bool can_retry = false)
 {
     ESP_LOGI(kTag, "%s", title);
 #ifdef BOARD_TAB5
-    board_show_wifi(step, title, instructions, detail, qr);
+    board_show_wifi(step, title, instructions, detail, qr, can_retry);
 #else
     if (qr) {
         esp_qrcode_config_t config{};
@@ -196,25 +198,32 @@ void show_wifi(const char* step, const char* title, const char* instructions,
 
 void show_portal()
 {
-    const auto state = s_portal.load();
-    if (state == Portal::Closed || state == Portal::Joining) return;
+    const auto state = s_state.load();
+    if (state == WifiState::Connected || state == WifiState::Joining) return;
+    const bool can_retry = s_saved.ssid[0] != '\0';
     if (s_phone_joined) {
         const char* help = "Scan again to open the setup page.\nChoose a hotspot and enter its password.";
-        if (state == Portal::Failed) help = "Could not join the hotspot.\nCheck the name and password on your phone, then try again.";
-        if (state == Portal::StorageError) help = "Could not save Wi-Fi details.\nPlease retry on your phone.";
-        show_wifi("WI-FI SETUP   /   2 OF 2", "Open setup", help, kSetupUrl, kSetupUrl);
+        if (state == WifiState::Failed) help = "Could not join the hotspot.\nCheck the name and password on your phone, then try again.";
+        if (state == WifiState::StorageError) help = "Could not save Wi-Fi details.\nPlease retry on your phone.";
+        show_wifi("WI-FI SETUP   /   2 OF 2", "Open setup", help, kSetupUrl, kSetupUrl, can_retry);
     } else {
         char payload[96], detail[80];
         std::snprintf(payload, sizeof(payload), "WIFI:T:WPA;S:%s;P:%s;;", s_setup_ssid, s_setup_password);
         std::snprintf(detail, sizeof(detail), "Network:  %s\nPassword:  %s", s_setup_ssid, s_setup_password);
-        show_wifi("WI-FI SETUP   /   1 OF 2", "Join PanPilot",
-                  "Scan with your phone camera.\nStay connected even if your phone says there is no internet.",
-                  detail, payload);
+        const char* help = "Scan with your phone camera.\nStay connected even if your phone says there is no internet.";
+        if (state == WifiState::Failed) help = "Wi-Fi connection failed.\nScan to join PanPilot and choose a network.";
+        if (state == WifiState::StorageError) help = "Could not save Wi-Fi details.\nScan to join PanPilot and try again.";
+        show_wifi("WI-FI SETUP   /   1 OF 2", "Join PanPilot", help, detail, payload, can_retry);
     }
 }
 
-esp_err_t start_setup_ap()
+esp_err_t start_setup_ap(WifiState reason = WifiState::Ready)
 {
+    if (s_ap_active) {
+        s_state.store(reason);
+        show_portal();
+        return ESP_OK;
+    }
     s_phone_joined = false;
 
     uint8_t random_bytes[12]{};
@@ -243,36 +252,16 @@ esp_err_t start_setup_ap()
     if (result == ESP_OK) result = esp_wifi_set_config(WIFI_IF_AP, &access_point);
     if (result != ESP_OK) return result;
 
-    s_portal.store(Portal::Ready);
+    s_ap_active = true;
+    s_state.store(reason);
     ESP_LOGI(kTag, "Join %s and open %s", s_setup_ssid, kSetupUrl);
     show_portal();
     return ESP_OK;
 }
 
-bool setup_request(httpd_req_t* request)
-{
-    if (s_portal.load() == Portal::Closed) return false;
-    sockaddr_storage local{};
-    socklen_t length = sizeof(local);
-    if (getsockname(httpd_req_to_sockfd(request), reinterpret_cast<sockaddr*>(&local), &length) != 0) {
-        return false;
-    }
-    const auto ap = inet_addr("192.168.4.1");
-    if (local.ss_family == AF_INET) {
-        return reinterpret_cast<sockaddr_in*>(&local)->sin_addr.s_addr == ap;
-    }
-#if CONFIG_LWIP_IPV6
-    if (local.ss_family == AF_INET6) {
-        const auto& addr = reinterpret_cast<sockaddr_in6*>(&local)->sin6_addr;
-        return IN6_IS_ADDR_V4MAPPED(&addr) && std::memcmp(&addr.s6_addr[12], &ap, 4) == 0;
-    }
-#endif
-    return false;
-}
-
 esp_err_t scan_networks(httpd_req_t* request)
 {
-    if (!setup_request(request) || s_portal.load() == Portal::Joining) {
+    if (s_state.load() == WifiState::Joining) {
         return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "Scan unavailable during connection");
     }
     // Only scan on demand. The C6 shares its radio with the setup AP.
@@ -321,14 +310,13 @@ esp_err_t scan_networks(httpd_req_t* request)
 
 esp_err_t connection_status(httpd_req_t* request)
 {
-    if (!setup_request(request)) {
-        return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "Setup is closed");
-    }
-    const auto state = s_portal.load();
+    const auto state = s_state.load();
     httpd_resp_set_type(request, "text/plain");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    return httpd_resp_sendstr(request, state == Portal::Joining ? "joining" :
-                             state == Portal::StorageError ? "storage" : "ready");
+    return httpd_resp_sendstr(request, state == WifiState::Connected ? "connected" :
+                             state == WifiState::Joining ? "joining" :
+                             state == WifiState::Failed ? "failed" :
+                             state == WifiState::StorageError ? "storage" : "ready");
 }
 
 void register_handler(const char* uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t*))
@@ -342,14 +330,6 @@ void register_handler(const char* uri, httpd_method_t method, esp_err_t (*handle
 
 esp_err_t wifi_page(httpd_req_t* request)
 {
-    if (!setup_request(request)) {
-        static constexpr char kHomePage[] =
-            "<!doctype html><html><meta name=\"viewport\" content=\"width=device-width\">"
-            "<title>PanPilot</title><body><h1>Hello from PanPilot</h1>"
-            "<p>PanPilot is connected to Wi-Fi.</p></body></html>";
-        httpd_resp_set_type(request, "text/html; charset=utf-8");
-        return httpd_resp_send(request, kHomePage, HTTPD_RESP_USE_STRLEN);
-    }
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     return httpd_resp_send(request, kWifiPage, HTTPD_RESP_USE_STRLEN);
@@ -357,9 +337,9 @@ esp_err_t wifi_page(httpd_req_t* request)
 
 esp_err_t save_wifi_form(httpd_req_t* request)
 {
-    if (!setup_request(request)) {
-        return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN,
-                                   "Wi-Fi setup is only available on the setup network");
+    // A cross-origin HTML form cannot supply this header. The server does not enable CORS.
+    if (!httpd_req_get_hdr_value_len(request, "X-PanPilot-Setup")) {
+        return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "Submit from the PanPilot Wi-Fi page");
     }
     constexpr size_t kFormMaxLength = 512;
     if (request->content_len <= 0 ||
@@ -390,17 +370,19 @@ esp_err_t save_wifi_form(httpd_req_t* request)
     Message message{Event::Submit};
     std::memcpy(message.credentials.ssid, ssid.c_str(), ssid.size() + 1);
     std::memcpy(message.credentials.password, password.c_str(), password.size() + 1);
-    auto state = s_portal.load();
-    if (state == Portal::Closed || state == Portal::Joining ||
-        !s_portal.compare_exchange_strong(state, Portal::Joining)) {
+    auto state = s_state.load();
+    if (state == WifiState::Joining ||
+        !s_state.compare_exchange_strong(state, WifiState::Joining)) {
         return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "Connection already in progress");
     }
-    if (xQueueSend(s_queue, &message, 0) != pdTRUE) {
-        s_portal.store(state);
-        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR, "Please try again");
-    }
+    // Send the acknowledgement over the current connection before switching networks.
     httpd_resp_set_type(request, "text/plain");
-    return httpd_resp_sendstr(request, "Connecting. Check PanPilot for the result.");
+    const auto response = httpd_resp_sendstr(request, "Connecting. Check PanPilot for the result.");
+    if (xQueueSend(s_queue, &message, pdMS_TO_TICKS(200)) != pdTRUE) {
+        ESP_LOGE(kTag, "Wi-Fi submission queue full");
+        s_state.store(state);
+    }
+    return response;
 }
 
 esp_err_t start_http_server()
@@ -443,7 +425,6 @@ void wifi_event_handler(void*, esp_event_base_t base, int32_t id, void* data)
         message.ip = static_cast<ip_event_got_ip_t*>(data)->ip_info.ip;
     } else if (base == WIFI_EVENT) {
         switch (id) {
-        case WIFI_EVENT_STA_START: message.event = Event::Started; break;
         case WIFI_EVENT_STA_DISCONNECTED: message.event = Event::Disconnected; break;
         case WIFI_EVENT_AP_STACONNECTED: message.event = Event::PhoneJoined; break;
         case WIFI_EVENT_AP_STADISCONNECTED: message.event = Event::PhoneLeft; break;
@@ -457,111 +438,147 @@ void wifi_event_handler(void*, esp_event_base_t base, int32_t id, void* data)
 
 void wifi_task(void*)
 {
-    // A deadline also covers an unresponsive hotspot or a missing DHCP lease.
-    constexpr int64_t kJoinTimeoutUs = 25'000'000;
-    int64_t deadline = 0;
-    unsigned retries = 0;
-    bool online = false;
+    constexpr int64_t kJoinTimeoutUs = 30'000'000;
+    constexpr int64_t kRetryDelayUs = 1'000'000;
+    enum class Link { Idle, Leaving, Joining, Online };
+    Link link = Link::Idle;
+    Credentials candidate{};
     bool submitted = false;
+    int64_t deadline = 0;
+    int64_t next_attempt = 0;
 
-    auto fallback = [&](Portal reason) {
-        deadline = 0;
-        online = false;
+    auto fallback = [&](WifiState reason) {
+        link = Link::Idle;
+        deadline = next_attempt = 0;
         esp_wifi_disconnect();
-        if (submitted) {
-            submitted = false;
-            s_portal.store(reason);
-            show_portal();
-        } else if (start_setup_ap() != ESP_OK) {
-            show_wifi("WI-FI", "Setup unavailable", "Restart PanPilot to try again.", "");
+        if (start_setup_ap(reason) != ESP_OK) {
+            ESP_LOGE(kTag, "Could not start setup AP");
+            s_state.store(WifiState::Failed);
+            show_wifi("WI-FI", "Setup unavailable", "Restart PanPilot to try again.", "",
+                      nullptr, s_saved.ssid[0] != '\0');
         }
     };
 
-    auto connect = [&]() {
-        if (!deadline) {
-            retries = 0;
-            deadline = esp_timer_get_time() + kJoinTimeoutUs;
-            show_wifi("WI-FI", "Connecting...", "Waiting for the hotspot to assign an IP address.", s_network.ssid);
+    auto begin_join = [&](const Credentials& network, bool save_on_success) {
+        const bool switching = link == Link::Online;
+        candidate = network;
+        submitted = save_on_success;
+        deadline = esp_timer_get_time() + kJoinTimeoutUs;
+        show_wifi("WI-FI", "Connecting...", "Trying this network for up to 30 seconds.", candidate.ssid);
+        // A LAN submission must leave the old station before changing its config.
+        // Its disconnect event belongs to the old network, not the new attempt.
+        if (switching) {
+            const auto result = esp_wifi_disconnect();
+            if (result == ESP_OK) {
+                link = Link::Leaving;
+                next_attempt = 0;
+                return;
+            }
+            if (result != ESP_ERR_WIFI_NOT_CONNECT) {
+                ESP_LOGW(kTag, "Could not leave old network: %s", esp_err_to_name(result));
+                fallback(WifiState::Failed);
+                return;
+            }
         }
-        const auto result = esp_wifi_connect();
-        if (result != ESP_OK) {
-            ESP_LOGW(kTag, "Wi-Fi connect failed: %s", esp_err_to_name(result));
-            fallback(Portal::Failed);
-        }
+        link = Link::Joining;
+        next_attempt = esp_timer_get_time();
     };
 
+    if (s_saved.ssid[0]) begin_join(s_saved, false);
     for (;;) {
         TickType_t wait = portMAX_DELAY;
         if (deadline) {
-            const auto remaining = deadline - esp_timer_get_time();
-            if (remaining <= 0) {
-                ESP_LOGW(kTag, "Wi-Fi connection timed out");
-                fallback(Portal::Failed);
+            const int64_t now = esp_timer_get_time();
+            if (now >= deadline) {
+                ESP_LOGW(kTag, "No IP address after 30 seconds; opening setup");
+                fallback(WifiState::Failed);
                 continue;
             }
-            wait = pdMS_TO_TICKS(remaining / 1000) + 1;
+            if (next_attempt && now >= next_attempt) {
+                next_attempt = 0;
+                auto result = configure_station(candidate);
+                if (result == ESP_OK) result = esp_wifi_connect();
+                if (result != ESP_OK) {
+                    ESP_LOGW(kTag, "Wi-Fi join request failed: %s", esp_err_to_name(result));
+                    next_attempt = esp_timer_get_time() + kRetryDelayUs;
+                }
+                continue;
+            }
+            const auto wake = next_attempt ? std::min(deadline, next_attempt) : deadline;
+            wait = pdMS_TO_TICKS((wake - now) / 1000) + 1;
         }
+
         Message message{};
         if (xQueueReceive(s_queue, &message, wait) != pdTRUE) continue;
         switch (message.event) {
-        case Event::Started:
-            if (s_portal.load() == Portal::Closed && s_network.ssid[0] && !deadline) connect();
-            break;
         case Event::PhoneJoined:
         case Event::PhoneLeft:
             s_phone_joined = message.event == Event::PhoneJoined;
             show_portal();
             break;
-        case Event::Submit: {
-            submitted = true;
-            s_network = message.credentials;
-            wifi_config_t station{};
-            configure_station(station);
-            const auto result = esp_wifi_set_config(WIFI_IF_STA, &station);
-            if (result == ESP_OK) {
-                connect();
-            } else {
-                ESP_LOGW(kTag, "Station configuration failed: %s", esp_err_to_name(result));
-                fallback(Portal::Failed);
-            }
+        case Event::Retry:
+            begin_join(s_saved, false);
             break;
-        }
+        case Event::Submit:
+            begin_join(message.credentials, true);
+            break;
         case Event::Disconnected:
-            if (!online && !deadline) break;
-            online = false;
-            if (deadline && ++retries > (submitted ? 2u : 5u)) {
-                fallback(Portal::Failed);
-            } else {
-                connect();
+            if (link == Link::Leaving) {
+                link = Link::Joining;
+                next_attempt = esp_timer_get_time();
+            } else if (link == Link::Joining) {
+                next_attempt = esp_timer_get_time() + kRetryDelayUs;
+            } else if (link == Link::Online) {
+                link = Link::Idle;
+                auto expected = WifiState::Connected;
+                // A web submission already queued takes precedence over reconnecting.
+                if (s_state.compare_exchange_strong(expected, WifiState::Joining)) {
+                    begin_join(s_saved, false);
+                }
             }
             break;
         case Event::GotIp: {
-            if (!deadline && !online) break;
-            deadline = 0;
-            if (submitted) {
-                const auto result = save_credentials(s_network.ssid, s_network.password);
+            if (link != Link::Joining && link != Link::Online) break;
+            if (link == Link::Joining && submitted) {
+                const auto result = save_credentials(candidate.ssid, candidate.password);
                 if (result != ESP_OK) {
                     ESP_LOGE(kTag, "NVS save failed: %s", esp_err_to_name(result));
-                    fallback(Portal::StorageError);
+                    fallback(WifiState::StorageError);
                     break;
                 }
-                submitted = false;
-                s_portal.store(Portal::Closed);
-                const auto stop = esp_wifi_set_mode(WIFI_MODE_STA);
-                if (stop != ESP_OK) ESP_LOGE(kTag, "Could not stop setup AP: %s", esp_err_to_name(stop));
+                s_saved = candidate;
             }
-            online = true;
+            if (s_ap_active) {
+                const auto stop = esp_wifi_set_mode(WIFI_MODE_STA);
+                if (stop == ESP_OK) s_ap_active = false;
+                else ESP_LOGE(kTag, "Could not stop setup AP: %s", esp_err_to_name(stop));
+            }
+            deadline = next_attempt = 0;
+            if (link == Link::Joining) s_state.store(WifiState::Connected);
+            link = Link::Online;
             start_mdns();
             char url[40];
             std::snprintf(url, sizeof(url), "http://" IPSTR "/", IP2STR(&message.ip));
             ESP_LOGI(kTag, "Connected; open http://panpilot.local/ or %s", url);
-            show_wifi("WI-FI", "Connected", "Join the same Wi-Fi on your phone.\nScan to open PanPilot.", url, url);
+            char detail[80];
+            std::snprintf(detail, sizeof(detail), "%s\n%s", s_saved.ssid, url);
+            show_wifi("WI-FI", "Connected", "Scan from the same network to change Wi-Fi settings.", detail, url);
             break;
         }
         }
     }
 }
 } // namespace
+
+void wifi_setup_retry(void)
+{
+    // Called from the LVGL task. Leave the radio and display updates to wifi_task.
+    auto state = s_state.load();
+    if (state == WifiState::Connected || state == WifiState::Joining ||
+        !s_state.compare_exchange_strong(state, WifiState::Joining)) return;
+    const Message message{Event::Retry};
+    if (xQueueSend(s_queue, &message, 0) != pdTRUE) s_state.store(state);
+}
 
 esp_err_t wifi_setup_start(void)
 {
@@ -594,18 +611,15 @@ esp_err_t wifi_setup_start(void)
     if (result == ESP_OK) result = esp_wifi_set_storage(WIFI_STORAGE_RAM);
     if (result != ESP_OK) return result;
 
-    if (s_network.ssid[0] != '\0') {
-        wifi_config_t station{};
-        configure_station(station);
+    if (s_saved.ssid[0] != '\0') {
         result = esp_wifi_set_mode(WIFI_MODE_STA);
-        if (result == ESP_OK) result = esp_wifi_set_config(WIFI_IF_STA, &station);
     } else {
         result = start_setup_ap();
     }
     if (result == ESP_OK) result = start_http_server();
+    if (result == ESP_OK) result = esp_wifi_start();
     if (result == ESP_OK && xTaskCreate(wifi_task, "wifi_setup", 8192, nullptr, 4, nullptr) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
-    if (result == ESP_OK) result = esp_wifi_start();
     return result;
 }
