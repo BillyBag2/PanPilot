@@ -132,7 +132,7 @@ struct Player final : VideoSink {
             lv_obj_set_style_bg_opa(image, LV_OPA_COVER, 0);
             lv_image_set_inner_align(image, LV_IMAGE_ALIGN_CONTAIN);
             lv_image_set_antialias(image, false);
-            lv_obj_add_flag(image, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_clickable(image, true);
             lv_obj_add_event_cb(image, [](lv_event_t*) { video_stop(); }, LV_EVENT_CLICKED, nullptr);
         }
         lv_image_cache_drop(&frames[back].image);

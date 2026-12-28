@@ -90,8 +90,15 @@ the preset's board-specific directory; do not share a CMake cache between
 boards. Build boards sequentially because ESP-IDF's managed components are
 shared.
 
-The TAB5 build fetches the [ESP32 port of OpenH264](https://github.com/jonasborn/openh264-esp32)
-at the revision pinned in `main/idf_component.yml`. The first build needs
+The TAB5 build uses ESP-IDF 6.1.1 and LVGL 9.6.1. LVGL uses the ESP-IDF
+heap so large allocations can use PSRAM. If an existing build still reports
+deprecated LVGL memory or assert settings after upgrading from 9.3, move
+`build/tab5/sdkconfig` aside and rebuild with the `tab5` preset. Reapply
+any local menuconfig changes from the backup.
+
+The [ESP32 port of OpenH264](https://github.com/jonasborn/openh264-esp32)
+has no release tags, so the TAB5 build uses the specific commit pinned in
+`main/idf_component.yml`. The first build needs
 Git access to GitHub. See the decoder's [license](https://github.com/jonasborn/openh264-esp32/blob/4a7856e61919d2c7b580413151f3cfb1323a3585/LICENSE)
 and [notice](https://github.com/jonasborn/openh264-esp32/blob/4a7856e61919d2c7b580413151f3cfb1323a3585/NOTICE).
 

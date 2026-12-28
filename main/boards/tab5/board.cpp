@@ -39,7 +39,7 @@ esp_err_t start_display()
     if (!display || !bsp_display_lock(0)) return ESP_FAIL;
     bsp_display_rotate(display, LV_DISPLAY_ROTATION_90);
     auto* screen = lv_display_get_screen_active(display);
-    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(screen, false);
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x101827), 0);
     auto* brand = label(screen, 70, &lv_font_montserrat_40, kMint);
     lv_label_set_text(brand, "PanPilot");
@@ -59,7 +59,7 @@ esp_err_t start_display()
     lv_obj_center(caption);
     lv_obj_add_event_cb(retry_button, [](lv_event_t*) { wifi_setup_retry(); },
                         LV_EVENT_CLICKED, nullptr);
-    lv_obj_add_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(retry_button, true);
     code = lv_qrcode_create(screen);
     lv_qrcode_set_size(code, 384);
     lv_qrcode_set_dark_color(code, lv_color_black());
@@ -69,7 +69,7 @@ esp_err_t start_display()
     lv_obj_set_style_bg_opa(code, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(code, 22, 0);
     lv_obj_align(code, LV_ALIGN_RIGHT_MID, -76, 0);
-    lv_obj_add_flag(code, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(code, true);
     lv_label_set_text(title_label, "Starting Wi-Fi...");
     bsp_display_unlock();
     return bsp_display_backlight_on();
@@ -84,14 +84,10 @@ void board_show_wifi(const char* step, const char* title, const char* instructio
     lv_label_set_text(title_label, title);
     lv_label_set_text(instructions_label, instructions);
     lv_label_set_text(detail_label, detail);
-    if (can_retry) lv_obj_remove_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(retry_button, LV_OBJ_FLAG_HIDDEN);
-    if (qr && lv_qrcode_update(code, qr, std::strlen(qr)) == LV_RESULT_OK) {
-        lv_obj_remove_flag(code, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_obj_add_flag(code, LV_OBJ_FLAG_HIDDEN);
-        if (qr) ESP_LOGE("BOARD", "Unable to draw Wi-Fi QR code");
-    }
+    lv_obj_set_hidden(retry_button, !can_retry);
+    const bool show_qr = qr && lv_qrcode_update(code, qr, std::strlen(qr)) == LV_RESULT_OK;
+    lv_obj_set_hidden(code, !show_qr);
+    if (qr && !show_qr) ESP_LOGE("BOARD", "Unable to draw Wi-Fi QR code");
     bsp_display_unlock();
 }
 
