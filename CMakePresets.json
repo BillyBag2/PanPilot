@@ -1,0 +1,88 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "tab5",
+      "displayName": "M5Stack TAB5",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/tab5",
+      "environment": {
+        "MY_BOARD": "tab5"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/tab5/sdkconfig",
+        "IDF_TARGET": "esp32p4"
+      }
+    },
+    {
+      "name": "waveshare86",
+      "displayName": "Waveshare ESP32-P4-86-Panel-ETH-2RO",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/waveshare86",
+      "environment": {
+        "MY_BOARD": "waveshare86"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/waveshare86/sdkconfig",
+        "IDF_TARGET": "esp32p4"
+      }
+    },
+    {
+      "name": "jc_esp32p4_m3_dev",
+      "displayName": "GUITION JC-ESP32P4-M3-DEV",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/jc_esp32p4_m3_dev",
+      "environment": {
+        "MY_BOARD": "jc_esp32p4_m3_dev"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/jc_esp32p4_m3_dev/sdkconfig",
+        "IDF_TARGET": "esp32p4"
+      }
+    },
+    {
+      "name": "esp32_s31_cb_v1_1",
+      "displayName": "Waiken-Smart ESP32-S31 CB V1.1",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/esp32_s31_cb_v1_1",
+      "environment": {
+        "MY_BOARD": "esp32_s31_cb_v1_1"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/esp32_s31_cb_v1_1/sdkconfig",
+        "IDF_TARGET": "esp32s31"
+      }
+    },
+    {
+      "name": "waveshare185c",
+      "displayName": "Waveshare ESP32-S3-Touch-LCD-1.85C V2",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/waveshare185c",
+      "environment": {
+        "MY_BOARD": "waveshare185c"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/waveshare185c/sdkconfig",
+        "IDF_TARGET": "esp32s3"
+      }
+    },
+    {
+      "name": "esp32_4848s040",
+      "displayName": "GUITION ESP32-4848S040 (speaker variant)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/esp32_4848s040",
+      "environment": {
+        "MY_BOARD": "esp32_4848s040"
+      },
+      "cacheVariables": {
+        "SDKCONFIG": "${sourceDir}/build/esp32_4848s040/sdkconfig",
+        "IDF_TARGET": "esp32s3"
+      }
+    }
+  ]
+}

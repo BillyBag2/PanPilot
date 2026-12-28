@@ -1,0 +1,5 @@
+/build/
+/managed_components/
+CMakeUserPresets.json
+sdkconfig
+sdkconfig.old

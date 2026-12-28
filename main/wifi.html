@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PanPilot Wi-Fi setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:#f5f8fc;font:16px/1.5 system-ui,sans-serif;color-scheme:dark}
+main{max-width:480px;margin:auto;padding:32px 22px}
+header{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;color:#6ce4bb}
+h1{font-size:30px;line-height:1.2;letter-spacing:-.03em;margin:28px 0 10px}
+p{color:#c7d4e4;margin:0 0 20px}
+label{display:block;margin:18px 0 6px;font-weight:600}
+button,input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #45556e;font:inherit}
+input{background:#162235;color:white}
+button{background:#21354a;color:white;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid #6ce4bb;outline-offset:2px}
+#networks{max-height:220px;overflow:auto}
+#networks button{display:flex;align-items:center;gap:12px;justify-content:space-between;background:none;
+ border:0;border-bottom:1px solid #304259;text-align:left;border-radius:0}
+#networks span{overflow-wrap:anywhere;white-space:pre-wrap}
+#networks small{flex:none;color:#c7d4e4;font-weight:400}
+#networks [aria-pressed=true]{color:#6ce4bb;background:#172f34}
+#scan{display:flex;justify-content:center;align-items:center;gap:10px}
+#scan-status,#status,footer{display:block;font-size:14px;color:#c7d4e4;margin-top:10px}
+#status{font-size:16px;color:#6ce4bb}
+#status.error{color:#ffb5a7}
+.secret{position:relative}
+.secret input{padding-right:78px}
+.secret button{position:absolute;inset:1px 1px 1px auto;width:auto;background:none;border:0;color:#6ce4bb}
+button[type=submit]{background:#6ce4bb;color:#08251f;border:0;margin-top:24px}
+footer{text-align:center}
+</style>
+</head>
+<body>
+<main>
+<header><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5">
+<rect x="3" y="5" width="26" height="22" rx="7"/><circle cx="16" cy="16" r="6"/><path d="M23 10h2"/></svg>PanPilot</header>
+<h1>Choose a hotspot</h1>
+<p>Scan for nearby Wi-Fi or enter a network name. Keep your phone connected to PanPilot during setup.</p>
+<button id="scan" type="button">
+<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+<path d="M2 7Q12 -1 22 7M5 11Q12 5 19 11M8 15Q12 11 16 15M12 19h.01"/></svg>
+Scan for networks</button>
+<div id="networks"></div>
+<div id="scan-status" role="status"></div>
+<form method="post" action="/wifi">
+<label for="ssid">Network name</label>
+<input id="ssid" name="ssid" maxlength="32" required autocomplete="off" autocapitalize="none" spellcheck="false">
+<label for="password">Password</label>
+<div class="secret">
+<input id="password" name="password" type="password" minlength="8" maxlength="64" autocomplete="new-password" placeholder="Leave blank for open Wi-Fi">
+<button type="button" id="show">Show</button>
+</div>
+<button id="connect" type="submit">Save and connect</button>
+<div role="status" id="status"></div>
+</form>
+<footer>PanPilot saves the details on this device after it connects.</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const scan = byId('scan'), networks = byId('networks'), scanStatus = byId('scan-status');
+const ssid = byId('ssid'), password = byId('password'), show = byId('show');
+const connect = byId('connect'), message = byId('status');
+async function request(path, options = {}, timeout = 12000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    try {
+        const response = await fetch(path, {...options, cache:'no-store', signal:controller.signal});
+        return {ok:response.ok, text:await response.text()};
+    } finally {
+        clearTimeout(timer);
+    }
+}
+show.onclick = () => {
+    password.type = password.type === 'password' ? 'text' : 'password';
+    show.textContent = password.type === 'password' ? 'Show' : 'Hide';
+};
+function highlight() {
+    for (const row of networks.children) row.setAttribute('aria-pressed', row.value === ssid.value);
+}
+ssid.oninput = highlight;
+scan.onclick = async () => {
+    scan.disabled = connect.disabled = true;
+    networks.replaceChildren();
+    scanStatus.textContent = 'Looking for nearby networks…';
+    try {
+        const response = await request('/api/scan');
+        if (!response.ok) throw Error();
+        const results = JSON.parse(response.text);
+        for (const network of results) {
+            const row = document.createElement('button');
+            const name = document.createElement('span'), security = document.createElement('small');
+            name.textContent = row.value = network.ssid;
+            security.textContent = network.open ? 'Open' : 'Secured';
+            row.append(name, security);
+            row.onclick = () => {
+                if (ssid.value !== row.value || network.open) password.value = '';
+                ssid.value = row.value;
+                highlight();
+                if (network.open) connect.focus(); else password.focus();
+            };
+            networks.append(row);
+        }
+        highlight();
+        scanStatus.textContent = results.length ? 'Select your network above.' : 'No networks found. Try again or enter a name below.';
+    } catch {
+        scanStatus.textContent = 'Scan unavailable. Try again or enter the network name below.';
+    } finally {
+        scan.disabled = connect.disabled = false;
+    }
+};
+connect.form.onsubmit = async event => {
+    event.preventDefault();
+    const body = new URLSearchParams(new FormData(connect.form));
+    scan.disabled = connect.disabled = ssid.disabled = password.disabled = true;
+    networks.replaceChildren();
+    scanStatus.textContent = '';
+    password.type = 'password';
+    show.textContent = 'Show';
+    message.className = '';
+    message.textContent = 'Connecting… Watch the PanPilot screen. The setup network closes when connected.';
+    try {
+        const response = await request('/wifi', {method:'POST',body});
+        if (!response.ok) {
+            message.className = 'error';
+            message.textContent = response.text;
+            return;
+        }
+        for (let n = 0; n < 32; n++) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            const status = await request('/api/status', {}, 4000);
+            if (!status.ok) break;
+            const state = status.text;
+            if (state === 'joining') continue;
+            message.className = 'error';
+            message.textContent = state === 'storage' ? 'Could not save on the device. Please retry.' :
+                'Could not join. Check the network name and password and try again.';
+            return;
+        }
+    } catch {
+        // A successful join disconnects this phone from the setup network.
+    } finally {
+        scan.disabled = connect.disabled = ssid.disabled = password.disabled = false;
+    }
+    message.textContent = 'Check the PanPilot screen. If connected, join the same Wi-Fi and open http://panpilot.local/. Otherwise reconnect to setup and retry.';
+};
+</script>
+</body>
+</html>
