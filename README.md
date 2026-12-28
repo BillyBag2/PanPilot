@@ -5,8 +5,8 @@ target is an M5Stack TAB5 for viewing and steering a TP-Link Tapo C211 over
 local Wi-Fi.
 
 The firmware provides phone-based Wi-Fi setup with QR codes on the TAB5
-display and a web page served by the device. RTSP viewing and ONVIF
-pan/tilt are planned.
+display. The device's web interface can also start an RTSP camera stream
+on the TAB5. ONVIF pan/tilt is planned.
 
 ## Supported board configurations
 
@@ -59,6 +59,28 @@ Tap **Retry saved Wi-Fi** on either TAB5 setup screen to try again without
 restarting. A failed network change leaves the previous credentials in
 NVS, so the button still retries the last working network.
 
+## Watch a camera on the TAB5
+
+1. Connect the TAB5 to a network that can reach the camera. Open
+   `http://panpilot.local/#video` or scan the connected QR code and tap
+   **Video**.
+2. Paste the camera's RTSP URL. For a Tapo camera, start with
+   `rtsp://192.168.1.50:554/stream2`, replacing the address with your
+   camera's IP. Enter the **camera account** username and password set
+   in the [Tapo app](https://www.tp-link.com/us/support/faq/2680/).
+   The form also accepts credentials embedded in the URL.
+3. Tap **Play on TAB5**. Once a keyframe arrives the video covers the
+   screen. You can close the browser. To return to Wi-Fi settings, tap
+   the video on the display or press **Stop** on the Video tab.
+
+The TAB5 connects directly to one RTSP camera over TCP. It decodes H.264
+video in software, so use a low-resolution substream such as 640 × 360.
+Audio, H.265, ordinary web pages and video file links are unsupported.
+The player accepts Basic and MD5 Digest authentication. Use a trusted
+network because the web page and RTSP connection use unencrypted transport.
+PanPilot does not save the camera URL or credentials to NVS. Changing
+Wi-Fi or losing the network stops playback.
+
 ## Build and flash
 
 Use the ESP-IDF 6.1 environment, then in VS Code run
@@ -67,6 +89,11 @@ Build and flash using the normal ESP-IDF extension commands. Builds must use
 the preset's board-specific directory; do not share a CMake cache between
 boards. Build boards sequentially because ESP-IDF's managed components are
 shared.
+
+The TAB5 build fetches the [ESP32 port of OpenH264](https://github.com/jonasborn/openh264-esp32)
+at the revision pinned in `main/idf_component.yml`. The first build needs
+Git access to GitHub. See the decoder's [license](https://github.com/jonasborn/openh264-esp32/blob/4a7856e61919d2c7b580413151f3cfb1323a3585/LICENSE)
+and [notice](https://github.com/jonasborn/openh264-esp32/blob/4a7856e61919d2c7b580413151f3cfb1323a3585/NOTICE).
 
 For the first TAB5 upgrade to the display version, use a full project flash
 so the updated partition table is written along with the app. The factory

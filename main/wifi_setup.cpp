@@ -22,6 +22,8 @@
 #include "nvs.h"
 #ifndef BOARD_TAB5
 #include "qrcode.h"
+#else
+#include "video.h"
 #endif
 
 namespace {
@@ -385,11 +387,50 @@ esp_err_t save_wifi_form(httpd_req_t* request)
     return response;
 }
 
+#ifdef BOARD_TAB5
+esp_err_t video_info(httpd_req_t* request)
+{
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "text/plain");
+    return httpd_resp_sendstr(request, video_status());
+}
+
+esp_err_t video_command(httpd_req_t* request)
+{
+    if (!httpd_req_get_hdr_value_len(request, "X-PanPilot-Setup")) {
+        return httpd_resp_send_err(request, HTTPD_403_FORBIDDEN, "Use the PanPilot video tab");
+    }
+    if (request->content_len == 0) {
+        video_stop();
+        return video_info(request);
+    }
+    if (request->content_len > 4096 || s_state.load() == WifiState::Joining) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Check the URL and Wi-Fi connection.");
+    }
+    std::string body(request->content_len, '\0');
+    size_t offset = 0;
+    while (offset < body.size()) {
+        int n = httpd_req_recv(request, body.data() + offset, body.size() - offset);
+        if (n <= 0) return ESP_FAIL;
+        offset += n;
+    }
+    std::string url, user, password;
+    if (!form_value(body, "url", url) || !form_value(body, "user", user) ||
+        !form_value(body, "password", password) ||
+        (!user.empty() && !valid_text(user, 128)) ||
+        (!password.empty() && !valid_text(password, 128)) ||
+        !video_start(url.c_str(), user.c_str(), password.c_str())) {
+        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST, "Check the RTSP URL and camera account.");
+    }
+    return video_info(request);
+}
+#endif
+
 esp_err_t start_http_server()
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.lru_purge_enable = true;
-    config.max_uri_handlers = 5;
+    config.max_uri_handlers = 7;
     config.stack_size = 8192;
     esp_err_t result = httpd_start(&s_http_server, &config);
     if (result != ESP_OK) return result;
@@ -399,6 +440,12 @@ esp_err_t start_http_server()
     register_handler("/wifi", HTTP_POST, save_wifi_form);
     register_handler("/api/scan", HTTP_GET, scan_networks);
     register_handler("/api/status", HTTP_GET, connection_status);
+#ifdef BOARD_TAB5
+    result = video_init();
+    if (result != ESP_OK) return result;
+    register_handler("/api/video", HTTP_GET, video_info);
+    register_handler("/api/video", HTTP_POST, video_command);
+#endif
     return ESP_OK;
 }
 
@@ -460,6 +507,9 @@ void wifi_task(void*)
     };
 
     auto begin_join = [&](const Credentials& network, bool save_on_success) {
+#ifdef BOARD_TAB5
+        video_stop();
+#endif
         const bool switching = link == Link::Online;
         candidate = network;
         submitted = save_on_success;

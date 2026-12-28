@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PanPilot Wi-Fi setup</title>
+<title>PanPilot</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#101827;color:#f5f8fc;font:16px/1.5 system-ui,sans-serif;color-scheme:dark}
@@ -32,12 +32,27 @@ button:disabled{opacity:.6;cursor:wait}
 .secret button{position:absolute;inset:1px 1px 1px auto;width:auto;background:none;border:0;color:#6ce4bb}
 button[type=submit]{background:#6ce4bb;color:#08251f;border:0;margin-top:24px}
 footer{text-align:center}
+nav:not([hidden]){display:flex;gap:4px;margin-top:24px;padding:4px;background:#1b283b;border-radius:14px}
+nav a{flex:1;text-align:center;padding:10px;text-decoration:none;color:#c7d4e4;border-radius:10px;font-weight:600}
+nav [aria-current="page"]{background:#304259;color:#6ce4bb}
+#video-status{display:flex;align-items:center;gap:10px;margin:20px 0;background:#18263a;
+ padding:14px;border-radius:12px;overflow-wrap:anywhere}
+#video-status:before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:#99a9be}
+#video-status[data-state="live"]:before{background:#6ce4bb}
+#video-status[data-state="busy"]:before{background:#ffcb75}
+#video-status[data-state="error"]:before{background:#ff958d}
+.actions{display:flex;gap:12px;margin-top:22px}
+.actions button[type=submit]{margin:0;flex:2}
+.actions button[type=button]{flex:1}
+#video-page small{display:block;margin-top:8px;color:#c7d4e4}
 </style>
 </head>
 <body>
 <main>
 <header><svg width="30" height="30" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.5">
 <rect x="3" y="5" width="26" height="22" rx="7"/><circle cx="16" cy="16" r="6"/><path d="M23 10h2"/></svg>PanPilot</header>
+<nav hidden aria-label="PanPilot pages"><a href="#wifi">Wi-Fi</a><a href="#video">Video</a></nav>
+<section id="wifi-page">
 <h1>Wi-Fi settings</h1>
 <p id="intro">Scan for nearby Wi-Fi or enter a network name to connect PanPilot.</p>
 <button id="scan" type="button">
@@ -58,6 +73,27 @@ Scan for networks</button>
 <div role="status" id="status"></div>
 </form>
 <footer>PanPilot saves the details on this device after it connects.</footer>
+</section>
+<section id="video-page" hidden>
+<h1>Camera stream</h1>
+<p>Play a live H.264 camera feed on the TAB5. The camera must be reachable from PanPilot.</p>
+<div id="video-status" role="status">Checking player…</div>
+<form id="player" method="post">
+<label for="source">RTSP URL</label>
+<input id="source" type="url" placeholder="rtsp://192.168.1.50:554/stream2" required
+ maxlength="1400" autocomplete="off" autocapitalize="none" spellcheck="false">
+<small>For Tapo, try /stream2 and use the camera account created in the Tapo app.</small>
+<label for="camera-user">Camera username</label>
+<input id="camera-user" maxlength="128" autocapitalize="none" spellcheck="false" autocomplete="off" placeholder="Optional">
+<label for="camera-password">Camera password</label>
+<input id="camera-password" type="password" maxlength="128" autocomplete="off" placeholder="Optional">
+<div class="actions">
+<button type="submit" id="play">Play on TAB5</button>
+<button type="button" id="stop">Stop</button>
+</div>
+</form>
+<footer>Tap the video on the TAB5 to stop. You can close this page during playback.</footer>
+</section>
 </main>
 <script>
 const byId = id => document.getElementById(id);
@@ -84,6 +120,84 @@ function describeConnection(state) {
         intro.textContent = 'Stay on the PanPilot hotspot while you choose a Wi-Fi network below.';
     }
 }
+const nav = document.querySelector('nav'), player = byId('player');
+const source = byId('source'), username = byId('camera-user'), secret = byId('camera-password');
+const videoStatus = byId('video-status'), play = byId('play'), stop = byId('stop');
+let posting = false, revision = 0;
+function showPlayerState(text) {
+    const busy = text === 'Connecting' || text === 'Waiting for a keyframe';
+    const live = text === 'Playing';
+    videoStatus.textContent = text;
+    videoStatus.dataset.state = live ? 'live' : busy ? 'busy' : text === 'Stopped' ? 'idle' : 'error';
+    play.textContent = live || busy ? 'Switch stream' : 'Play on TAB5';
+    stop.disabled = text === 'Stopped';
+}
+function selectPage() {
+    const video = !nav.hidden && location.hash === '#video';
+    byId('wifi-page').hidden = video;
+    byId('video-page').hidden = !video;
+    nav.children[0].setAttribute('aria-current', video ? 'false' : 'page');
+    nav.children[1].setAttribute('aria-current', video ? 'page' : 'false');
+}
+async function refreshPlayer() {
+    if (posting || document.hidden || (!nav.hidden && byId('video-page').hidden)) return;
+    const version = revision;
+    try {
+        const response = await request('/api/video', {}, 3500);
+        if (!response.ok || version !== revision) return;
+        nav.hidden = false;
+        selectPage();
+        showPlayerState(response.text);
+    } catch {
+        if (version === revision) showPlayerState('Cannot reach PanPilot.');
+    }
+}
+window.addEventListener('hashchange', () => { selectPage(); refreshPlayer(); });
+refreshPlayer();
+setInterval(() => { if (!nav.hidden) refreshPlayer(); }, 3000);
+function parseCamera() {
+    const url = new URL(source.value.trim());
+    if (url.protocol !== 'rtsp:' || !url.hostname || url.hash) throw Error();
+    if (url.username || url.password) {
+        username.value = decodeURIComponent(url.username);
+        secret.value = decodeURIComponent(url.password);
+        url.username = url.password = '';
+        source.value = url.href;
+    }
+    return url.href;
+}
+source.onchange = () => {
+    try { parseCamera(); } catch { /* The form reports errors on submission. */ }
+};
+source.oninput = event => {
+    source.setCustomValidity('');
+    if (event.inputType === 'insertFromPaste') source.onchange();
+};
+async function sendVideo(body) {
+    posting = true;
+    ++revision;
+    play.disabled = stop.disabled = true;
+    try {
+        const response = await request('/api/video', {method:'POST', headers:{'X-PanPilot-Setup':'1'}, body});
+        showPlayerState(response.text);
+        if (response.ok) secret.value = '';
+    } catch {
+        showPlayerState('Cannot reach PanPilot. Check Wi-Fi and retry.');
+    } finally {
+        play.disabled = posting = false;
+    }
+}
+player.onsubmit = event => {
+    event.preventDefault();
+    try {
+        const url = parseCamera();
+        sendVideo(new URLSearchParams({url, user:username.value, password:secret.value}));
+    } catch {
+        source.setCustomValidity('Enter an RTSP address such as rtsp://192.168.1.50:554/stream2');
+        source.reportValidity();
+    }
+};
+stop.onclick = () => sendVideo('');
 request('/api/status').then(result => {
     if (result.ok) describeConnection(result.text);
 }).catch(() => {});

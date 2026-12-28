@@ -12,7 +12,9 @@ if(BOARD_WIFI_HOSTED)
     list(APPEND BOARD_SOURCES "wifi_hosted.cpp")
 endif()
 if(MY_BOARD STREQUAL "tab5")
-    list(APPEND PRIVATE_REQUIRES m5stack_tab5 esp_io_expander lvgl)
+    list(APPEND PRIVATE_REQUIRES m5stack_tab5 esp_io_expander lvgl
+         openh264_decoder lwip mbedtls esp_rom)
+    list(APPEND BOARD_SOURCES "video.cpp" "rtsp.cpp")
 elseif(MY_BOARD STREQUAL "waveshare86")
     list(APPEND PRIVATE_REQUIRES esp32_p4_wifi6_touch_lcd_4b esp_driver_gpio)
 endif()
@@ -40,6 +42,10 @@ idf_component_register(
     EMBED_TXTFILES
         "wifi.html"
 )
+
+if(MY_BOARD STREQUAL "tab5")
+    set_source_files_properties("video.cpp" PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
 
 target_compile_definitions(
     ${COMPONENT_LIB}

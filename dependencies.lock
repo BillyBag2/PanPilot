@@ -526,6 +526,18 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 9.3.0
+  openh264_decoder:
+    component_hash: 25f7ea87e189640d7b7c03482e48659f29870de54c986af5c104543a00c9c455
+    dependencies: []
+    source:
+      git: https://github.com/jonasborn/openh264-esp32.git
+      path: .
+      type: git
+    targets:
+    - esp32
+    - esp32s3
+    - esp32p4
+    version: 4a7856e61919d2c7b580413151f3cfb1323a3585
 direct_dependencies:
 - espressif/esp_hosted
 - espressif/esp_wifi_remote
@@ -533,6 +545,8 @@ direct_dependencies:
 - espressif/mdns
 - espressif/qrcode
 - idf
-manifest_hash: 3ae8e8a269e0408371df526632741c8dd9d0cd763a9c27c59ea4e1245ce424af
+- lvgl/lvgl
+- openh264_decoder
+manifest_hash: eb10069283712373525c9f1696feeb5c45c759bb3801497d8668a66ce94ea141
 target: esp32p4
 version: 3.0.0
