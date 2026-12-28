@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 #include "bsp/m5stack_tab5.h"
@@ -18,7 +19,7 @@ TaskHandle_t player;
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 Camera pending;
 std::atomic<unsigned> generation{0};
-std::atomic<const char*> status{"Stopped"};
+char status[80] = "Stopped";
 
 uint16_t rgb565(int y, int u, int v)
 {
@@ -87,10 +88,13 @@ struct Player final : VideoSink {
     }
 
     bool cancelled() const override { return generation.load() != id; }
-    void report(const char* message)
+    void report(const char* message, int width = 0, int height = 0)
     {
         portENTER_CRITICAL(&lock);
-        if (!cancelled()) status.store(message);
+        if (!cancelled()) {
+            if (width > 0 && height > 0) std::snprintf(status, sizeof(status), "%s · %dx%d", message, width, height);
+            else std::snprintf(status, sizeof(status), "%s", message);
+        }
         portEXIT_CRITICAL(&lock);
     }
 
@@ -140,7 +144,7 @@ struct Player final : VideoSink {
         back ^= 1;
         bsp_display_unlock();
         last_frame = esp_timer_get_time();
-        report("Playing");
+        report("Playing", fmt.iWidth, fmt.iHeight);
         vTaskDelay(1);
         return nullptr;
     }
@@ -170,7 +174,7 @@ void command(const Camera* camera)
     if (camera) pending = *camera;
     else pending = {};
     ++generation;
-    status.store(camera ? "Connecting" : "Stopped");
+    std::snprintf(status, sizeof(status), "%s", camera ? "Connecting" : "Stopped");
     portEXIT_CRITICAL(&lock);
     xTaskNotifyGive(player);
 }
@@ -183,7 +187,13 @@ esp_err_t video_init()
         ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
-const char* video_status() { return status.load(); }
+void video_status(char* output, size_t output_size)
+{
+    if (!output || !output_size) return;
+    portENTER_CRITICAL(&lock);
+    std::snprintf(output, output_size, "%s", status);
+    portEXIT_CRITICAL(&lock);
+}
 
 bool video_start(const char* url, const char* user, const char* password)
 {

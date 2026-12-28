@@ -28,7 +28,7 @@ set(PANPILOT_CONFIGURED_BOARD "${MY_BOARD}" CACHE INTERNAL
 project(PanPilot)
 
 if(MY_BOARD STREQUAL "tab5")
-    # Keep the software decoder fast even in the default debug build.
+    # Keep the software decoder's explicit optimization override.
     idf_component_get_property(decoder_lib openh264_decoder COMPONENT_LIB)
     target_compile_options(${decoder_lib} PRIVATE -O2)
 endif()

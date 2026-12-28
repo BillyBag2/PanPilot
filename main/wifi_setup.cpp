@@ -390,9 +390,11 @@ esp_err_t save_wifi_form(httpd_req_t* request)
 #ifdef BOARD_TAB5
 esp_err_t video_info(httpd_req_t* request)
 {
+    char status[80];
+    video_status(status, sizeof(status));
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "text/plain");
-    return httpd_resp_sendstr(request, video_status());
+    return httpd_resp_sendstr(request, status);
 }
 
 esp_err_t video_command(httpd_req_t* request)

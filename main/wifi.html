@@ -125,12 +125,13 @@ const source = byId('source'), username = byId('camera-user'), secret = byId('ca
 const videoStatus = byId('video-status'), play = byId('play'), stop = byId('stop');
 let posting = false, revision = 0;
 function showPlayerState(text) {
-    const busy = text === 'Connecting' || text === 'Waiting for a keyframe';
-    const live = text === 'Playing';
+    const state = text.startsWith('Playing · ') ? 'Playing' : text;
+    const busy = state === 'Connecting' || state === 'Waiting for a keyframe';
+    const live = state === 'Playing';
     videoStatus.textContent = text;
-    videoStatus.dataset.state = live ? 'live' : busy ? 'busy' : text === 'Stopped' ? 'idle' : 'error';
+    videoStatus.dataset.state = live ? 'live' : busy ? 'busy' : state === 'Stopped' ? 'idle' : 'error';
     play.textContent = live || busy ? 'Switch stream' : 'Play on TAB5';
-    stop.disabled = text === 'Stopped';
+    stop.disabled = state === 'Stopped';
 }
 function selectPage() {
     const video = !nav.hidden && location.hash === '#video';
